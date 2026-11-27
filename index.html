@@ -245,7 +245,7 @@
   .crash-overlay.black{ background:#000; }
   .crash-text{ position:absolute; inset:0; display:flex; align-items:center; justify-content:center;
     padding:20px; text-align:center; font-size:clamp(1.45rem, 6.6vw, 2.5rem); font-weight:900;
-    color:var(--gold-light); letter-spacing:.05em; line-height:1.5; opacity:0;
+    color:var(--gold-light); letter-spacing:.05em; line-height:1.5; opacity:0; white-space:pre-line;
     text-shadow:0 0 24px rgba(212,175,55,.85), 0 2px 0 #9a7b1e; }
   .crash-text.on{ opacity:1; transition:opacity .45s ease; }
   .crash-cracks{ position:absolute; inset:0; width:100%; height:100%; opacity:0; }
@@ -631,6 +631,7 @@ inUra: false,
 fcUsed: false, // final challenge already entered this game
 uraUsed: false, // ura roulette already entered this game
 choUpgradeDrawn: false, // cho slot upgrade lottery already drawn for this slot spin
+choFlipDrawn: false, // cho poker flip lottery already drawn for this poker
 reels: null, // {left,mid,right} chosen items
 odds: null, // {value,text}
 pushType: null, // "red" | "zugo"
@@ -965,6 +966,7 @@ right: L.pickItem(reels.right)
 slotSpinning = true;
 stoppedCount = 0;
 state.choUpgradeDrawn = false; // one upgrade lottery per slot spin
+state.choFlipDrawn = false; // one flip lottery per poker
 $("btn-spin-slot").disabled = true;
 $("btn-to-stage3").hidden = true;
 $("odds-line").innerHTML = "";
@@ -1012,8 +1014,13 @@ $("poker-msg").textContent = state.ticket + " " + state.odds.text + "倍。あ�
 $("poker-after").innerHTML = "";
 $("btn-to-result").hidden = true;
 // The push-button type is drawn 50/50; it decides hit/miss.
-state.pushType = Math.random() < 0.5? "red": "zugo";
+// Exception: a 兆WIN5 poker always plays the miss presentation
+// first (red button, ♦2). A crash-freeze flip afterwards (50%,
+// see afterReveal) may still turn the last card into the ♠A, so
+// the overall 兆WIN5 hit rate stays 50%.
+state.pushType = state.ticket === "兆WIN5"? "red": (Math.random() < 0.5? "red": "zugo");
 state.hit = state.pushType === "zugo";
+state.choFlipDrawn = false;
 var area = $("push-area");
 area.innerHTML = "";
 var btn = document.createElement("button");
@@ -1057,9 +1064,8 @@ setTimeout(function () { inner.style.transform = "rotateY(" + deg + "deg)";}, de
 setTimeout(afterReveal, delay + 550);
 }
 
-function afterReveal() {
+function presentPokerHit() {
 var after = $("poker-after");
-if (state.hit) {
 $("poker-msg").textContent = "♠A！ロイヤルフラッシュ完成！";
 var c = L.celebrateFor(state.odds.value);
 after.innerHTML = '<p class="win-ticket">' + state.ticket + "で</p>" +
@@ -1070,7 +1076,10 @@ c.message + "</p>";
 launchConfetti(c.tier);
 launchCoins(c.tier);
 if (c.tier >= 7) setTimeout(function () { launchCoins(c.tier); }, 900);
-} else {
+}
+
+function presentPokerMiss() {
+var after = $("poker-after");
 $("poker-msg").textContent = "♦2… あと1枚が遠かった。";
 after.innerHTML = '<p class="miss-msg">残念… 外れ</p>';
 var dark = document.createElement("div");
@@ -1078,7 +1087,49 @@ dark.className = "darken";
 $("fx-layer").appendChild(dark);
 setTimeout(function () { dark.remove();}, 1600);
 }
+
+function afterReveal() {
+if (state.hit) {
+presentPokerHit();
 $("btn-to-result").hidden = false;
+return;
+}
+presentPokerMiss();
+// 兆WIN5 poker flip: the miss presentation always plays first, then
+// a 50% crash freeze (before "結果を見る" is offered) can flip the
+// last card into the ♠A after all. One draw per poker.
+if (state.ticket === "兆WIN5" && !state.choFlipDrawn) {
+state.choFlipDrawn = true;
+setTimeout(function () {
+if (Math.random() < 0.5) {
+startCrashFreeze(flipChoPokerCard, "おめでとう！\nあなたの兆運には参りました<(_ _)>");
+return;
+}
+$("btn-to-result").hidden = false;
+}, 1500);
+return;
+}
+$("btn-to-result").hidden = false;
+}
+
+function flipChoPokerCard() {
+// The crash has shattered over the poker screen: flip the last
+// card back over, swap ♦2 for the ♠A, and flip it face-up again
+// into the usual hit presentation.
+state.hit = true;
+state.pushType = "zugo";
+var inner = $("last-card-inner");
+inner.style.transform = "rotateY(180deg)";
+setTimeout(function () {
+$("last-card-num").textContent = "A";
+$("last-card-suit").textContent = "♠";
+$("last-card-face").classList.remove("red-card");
+inner.style.transform = "rotateY(0deg)";
+}, 480);
+setTimeout(function () {
+presentPokerHit();
+$("btn-to-result").hidden = false;
+}, 1100);
 }
 
 function launchConfetti(tier) {
@@ -1409,13 +1460,13 @@ pl.style.strokeDashoffset = "0";
 });
 }
 
-function startCrashFreeze(afterShatter) {
+function startCrashFreeze(afterShatter, telopText) {
 var ov = $("crash-overlay"), tx = $("crash-text"), cr = $("crash-cracks");
 document.body.classList.add("crash-freeze"); // every animation halts
 ov.hidden = false; // transparent for now: the frozen game, ~0.8s of silence
 setTimeout(function () {
 ov.classList.add("black");
-tx.textContent = "億万長者じゃ物足りないよな？";
+tx.textContent = telopText || "億万長者じゃ物足りないよな？";
 tx.classList.add("on");
 }, 800);
 setTimeout(function () {
@@ -1606,6 +1657,7 @@ state.inUra = false;
 state.fcUsed = false;
 state.uraUsed = false;
 state.choUpgradeDrawn = false;
+state.choFlipDrawn = false;
 $("stage1-tag").textContent = "1st STAGE";
 $("stage1-desc").textContent = "カジノルーレットで券種を1回抽選。WIN5は全体の13.45％。";
 buildWheel();
