@@ -118,6 +118,8 @@
   @keyframes reelspin{ from{ transform:translateY(-46px);} to{ transform:translateY(46px);} }
   .reel-strip.stopped{ animation:reelpop .25s ease; }
   @keyframes reelpop{ 0%{ transform:scale(1.25);} 100%{ transform:scale(1);} }
+  .reel-strip.upgrade-flash{ animation:upflash .7s ease-out; }
+  @keyframes upflash{ 0%{ filter:brightness(1);} 35%{ filter:brightness(3.2) saturate(.3);} 100%{ filter:brightness(1);} }
   .reel-label{ text-align:center; font-size:.72rem; color:var(--muted); margin-top:6px; letter-spacing:.1em; }
   .btn-stop{ width:100%; margin-top:8px; padding:10px 4px; font-size:.92rem; }
   .odds-line{ text-align:center; margin-top:14px; font-size:1.05rem; min-height:1.5em; }
@@ -628,6 +630,7 @@ inFinal: false,
 inUra: false,
 fcUsed: false, // final challenge already entered this game
 uraUsed: false, // ura roulette already entered this game
+choUpgradeDrawn: false, // cho slot upgrade lottery already drawn for this slot spin
 reels: null, // {left,mid,right} chosen items
 odds: null, // {value,text}
 pushType: null, // "red" | "zugo"
@@ -961,6 +964,7 @@ right: L.pickItem(reels.right)
 };
 slotSpinning = true;
 stoppedCount = 0;
+state.choUpgradeDrawn = false; // one upgrade lottery per slot spin
 $("btn-spin-slot").disabled = true;
 $("btn-to-stage3").hidden = true;
 $("odds-line").innerHTML = "";
@@ -977,6 +981,7 @@ $("btn-stop-" + i).disabled = i!== 0; // only the left reel can stop first
 });
 }
 function stopReel(i) {
+if (upgradeMode) { stopUpgradeReel(i); return; }
 if (!slotSpinning || i!== stoppedCount) return;
 clearInterval(reelTimers[i]);
 var el = $("reel-" + i);
@@ -1404,7 +1409,7 @@ pl.style.strokeDashoffset = "0";
 });
 }
 
-function startCrashFreeze() {
+function startCrashFreeze(afterShatter) {
 var ov = $("crash-overlay"), tx = $("crash-text"), cr = $("crash-cracks");
 document.body.classList.add("crash-freeze"); // every animation halts
 ov.hidden = false; // transparent for now: the frozen game, ~0.8s of silence
@@ -1419,9 +1424,10 @@ buildCracks();
 cr.classList.add("on");
 }, 2500);
 setTimeout(function () {
-// shatter: prepare the ura screen underneath, flash, and let
-// black shards fall away.
-startUraRoulette();
+// shatter: prepare the next screen underneath, flash, and let
+// black shards fall away. Defaults to the ura roulette; the cho
+// slot upgrade passes its own callback to reveal the re-spin.
+(afterShatter || startUraRoulette)();
 $("crash-flash").classList.add("go");
 var shards = $("crash-shards");
 shards.innerHTML = "";
@@ -1476,6 +1482,83 @@ $("callout").hidden = true;
 show("screen-stage1");
 }
 
+/* ===== cho slot upgrade: crash freeze -> mid/right re-spin ===== */
+// Only on the 兆WIN5 slot: if the right reel stops on "25", pressing
+// the stage-3 button draws once (50%) for another crash freeze. The
+// mid and right reels then re-spin and stop on ず / ご, flash, and
+// turn into 2525 / 252525, upgrading the odds before the poker.
+var upgradeMode = false;
+var upgradeStopped = 0; // upgrade reels stopped so far (mid, then right)
+
+function goStage3() {
+if (state.ticket === "兆WIN5" && state.reels && state.reels.right === "25" && !state.choUpgradeDrawn) {
+state.choUpgradeDrawn = true; // one lottery per slot spin, win or lose
+if (Math.random() < 0.5) { startCrashFreeze(startChoRespin); return; }
+}
+startPoker();
+}
+
+function startChoRespin() {
+// The crash shatters away over the slot screen: the left reel keeps
+// its value while the mid and right reels start spinning again.
+show("screen-stage2");
+upgradeMode = true;
+upgradeStopped = 0;
+slotSpinning = true;
+$("btn-to-stage3").hidden = true;
+$("odds-line").innerHTML = "";
+var reels = L.reelsFor(state.ticket);
+var pools = [reels.mid, reels.right];
+reelTimers.forEach(clearInterval); reelTimers = [];
+[1, 2].forEach(function (i) {
+var el = $("reel-" + i);
+el.classList.remove("stopped");
+el.classList.add("spinning");
+reelTimers[i] = setInterval(function () {
+setReelText(i, pools[i - 1][Math.floor(Math.random() * pools[i - 1].length)]);
+}, 50);
+$("btn-stop-" + i).disabled = i!== 1; // mid stops first, then right
+});
+}
+
+function stopUpgradeReel(i) {
+var expect = upgradeStopped === 0? 1: 2;
+if (i!== expect) return;
+clearInterval(reelTimers[i]);
+var el = $("reel-" + i);
+el.classList.remove("spinning");
+el.classList.add("stopped");
+setReelText(i, i === 1? "ず": "ご");
+$("btn-stop-" + i).disabled = true;
+upgradeStopped++;
+if (upgradeStopped === 1) {
+$("btn-stop-2").disabled = false;
+} else {
+finishChoUpgrade();
+}
+}
+
+function finishChoUpgrade() {
+// Flash at peak brightness, then ず/ご turn into 2525 / 252525 and
+// the odds are re-assembled from the upgraded reels.
+var els = [$("reel-1"), $("reel-2")];
+els.forEach(function (el) { el.classList.add("upgrade-flash"); });
+setTimeout(function () {
+state.reels.mid = "2525";
+state.reels.right = "252525";
+setReelText(1, "2525");
+setReelText(2, "252525");
+state.odds = L.buildOdds(state.ticket, state.reels.left, state.reels.mid, state.reels.right);
+$("odds-line").innerHTML = "オッズは <b>" + state.odds.text + "倍</b> に決定！";
+}, 320);
+setTimeout(function () {
+els.forEach(function (el) { el.classList.remove("upgrade-flash"); });
+upgradeMode = false;
+slotSpinning = false;
+$("btn-to-stage3").hidden = false;
+}, 700);
+}
+
 function startFinalChallenge() {
 state.inFinal = true;
 state.fcUsed = true;
@@ -1502,7 +1585,7 @@ $("btn-spin-slot").addEventListener("click", spinSlot);
 [0, 1, 2].forEach(function (i) {
 $("btn-stop-" + i).addEventListener("click", function () { stopReel(i);});
 });
-$("btn-to-stage3").addEventListener("click", startPoker);
+$("btn-to-stage3").addEventListener("click", goStage3);
 $("btn-to-result").addEventListener("click", function () {
 if (!state.hit) {
 // WIN5 misses never go to the final challenge: they may crash-
@@ -1522,6 +1605,7 @@ state.inFinal = false;
 state.inUra = false;
 state.fcUsed = false;
 state.uraUsed = false;
+state.choUpgradeDrawn = false;
 $("stage1-tag").textContent = "1st STAGE";
 $("stage1-desc").textContent = "カジノルーレットで券種を1回抽選。WIN5は全体の13.45％。";
 buildWheel();
