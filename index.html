@@ -524,9 +524,9 @@ return { left: range(0, 9), mid: range(1, 9), right: range(0, 9).concat(["00", "
 case "WIN5":
 return { left: range(0, 9), mid: range(1, 9), right: ["25", "2525", "252525"]};
 case "兆WIN5":
-// Ura-only slot: mid "25" and right "252525" carry double weight.
+// Ura-only slot: mid "25" and right "2525" carry double weight.
 // Odds are concatenated like WIN5: 9/2525/252525 -> 92,525,252,525.
-return { left: range(0, 9), mid: ["25", "25", "2525"], right: ["25", "2525", "252525", "252525"]};
+return { left: range(0, 9), mid: ["25", "25", "2525"], right: ["25", "2525", "252525", "2525"]};
 default:
 return null;
 }
@@ -1535,7 +1535,7 @@ show("screen-stage1");
 
 /* ===== cho slot upgrade: crash freeze -> mid/right re-spin ===== */
 // Only on the 兆WIN5 slot: if the right reel stops on "25", pressing
-// the stage-3 button draws once (50%) for another crash freeze. The
+// the stage-3 button draws once (35%) for another crash freeze. The
 // mid and right reels then re-spin and stop on ず / ご, flash, and
 // turn into 2525 / 252525, upgrading the odds before the poker.
 var upgradeMode = false;
@@ -1544,7 +1544,7 @@ var upgradeStopped = 0; // upgrade reels stopped so far (mid, then right)
 function goStage3() {
 if (state.ticket === "兆WIN5" && state.reels && state.reels.right === "25" && !state.choUpgradeDrawn) {
 state.choUpgradeDrawn = true; // one lottery per slot spin, win or lose
-if (Math.random() < 0.5) { startCrashFreeze(startChoRespin); return; }
+if (Math.random() < 0.35) { startCrashFreeze(startChoRespin); return; }
 }
 startPoker();
 }
