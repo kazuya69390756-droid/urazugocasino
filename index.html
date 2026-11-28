@@ -266,6 +266,18 @@
     text-shadow:0 0 24px rgba(212,175,55,.8), 0 2px 0 #9a7b1e; animation:revival-in .6s ease; }
   @keyframes revival-in{ 0%{ opacity:0; transform:scale(.7); } 100%{ opacity:1; transform:scale(1); } }
 
+  /* ---------- cho special productions (ずごイチ / ずごイチチャンス) ---------- */
+  .reel-mark{ width:80px; height:80px; object-fit:cover; border-radius:10px; vertical-align:middle; }
+  .special-overlay{ position:fixed; inset:0; background:#000; z-index:85;
+    display:flex; align-items:center; justify-content:center; padding:20px; }
+  .special-overlay[hidden]{ display:none; }
+  .special-text{ font-size:clamp(1.4rem, 6.4vw, 2.5rem); font-weight:900; text-align:center; line-height:1.6;
+    color:var(--gold-light); letter-spacing:.06em; white-space:pre-line;
+    text-shadow:0 0 24px rgba(212,175,55,.8), 0 2px 0 #9a7b1e; animation:revival-in .6s ease; }
+  .special-area{ text-align:center; }
+  .special-area:not(:empty){ margin-top:20px; padding-bottom:24px; }
+  .btn-push-zugo.big{ width:210px; height:210px; border-width:8px; }
+
   /* ---------- result / ranking / share ---------- */
   .result-hero{ text-align:center; }
   .result-hero .ticket{ font-size:1.15rem; color:var(--muted); letter-spacing:.1em; }
@@ -403,6 +415,7 @@
           <button class="btn btn-primary" id="btn-spin-slot" type="button">リールを回す</button>
         </div>
         <div class="odds-line" id="odds-line"></div>
+        <div class="special-area" id="special-area"></div>
         <div class="btn-row">
           <button class="btn btn-primary" id="btn-to-stage3" type="button" hidden>3rdステージへ</button>
         </div>
@@ -509,6 +522,11 @@ var ROULETTE = [
 
 function range(a, b) { var r = []; for (var i = a; i <= b; i++) r.push(String(i)); return r;}
 
+// The zugo mark: a special non-numeric symbol on the 兆WIN5 right
+// reel. When it stops, the ずごイチチャンス takes over the run, so
+// odds are never assembled from it.
+var CHO_MARK = "ずご";
+
 // 2nd slot: reel contents per ticket. Every item is equally likely.
 function reelsFor(ticket) {
 var dec = []; for (var d = 0; d <= 9; d++) dec.push("." + d);
@@ -524,12 +542,20 @@ return { left: range(0, 9), mid: range(1, 9), right: range(0, 9).concat(["00", "
 case "WIN5":
 return { left: range(0, 9), mid: range(1, 9), right: ["25", "2525", "252525"]};
 case "兆WIN5":
-// Ura-only slot: mid "25" and right "2525" carry double weight.
+// Ura-only slot: mid "25" carries double weight; the right reel
+// adds "1" and the zugo mark next to the usual numbers.
 // Odds are concatenated like WIN5: 9/2525/252525 -> 92,525,252,525.
-return { left: range(0, 9), mid: ["25", "25", "2525"], right: ["25", "2525", "252525", "2525"]};
+return { left: range(0, 9), mid: ["25", "25", "2525", "5"], right: ["25", "2525", "252525", "2525", "1", CHO_MARK]};
 default:
 return null;
 }
+}
+
+// ずごイチチャンス special reels: every reel is half its target
+// digit, half ✖. Lining up 2-5-1 (1/2 x 1/2 x 1/2 = 1/8) hands the
+// run over to the 特別演出; missing ends the game as a miss.
+function choChanceReels() {
+return { left: ["2", "2", "✖", "✖"], mid: ["5", "5", "✖", "✖"], right: ["1", "1", "✖", "✖"]};
 }
 
 function withCommas(n) {
@@ -605,6 +631,8 @@ return items[Math.min(items.length - 1, Math.floor(x * items.length))];
 return {
 ROULETTE: ROULETTE,
 reelsFor: reelsFor,
+CHO_MARK: CHO_MARK,
+choChanceReels: choChanceReels,
 buildOdds: buildOdds,
 celebrateFor: celebrateFor,
 pickTicket: pickTicket,
@@ -632,6 +660,8 @@ fcUsed: false, // final challenge already entered this game
 uraUsed: false, // ura roulette already entered this game
 choUpgradeDrawn: false, // cho slot upgrade lottery already drawn for this slot spin
 choFlipDrawn: false, // cho poker flip lottery already drawn for this poker
+choSpecialDone: false, // 特別演出 (ずごイチ) already played for this slot spin
+chance: null, // {left,mid,right} chosen items of the ずごイチチャンス reels
 reels: null, // {left,mid,right} chosen items
 odds: null, // {value,text}
 pushType: null, // "red" | "zugo"
@@ -943,6 +973,12 @@ var reelTimers = [];
 
 function setReelText(i, txt) {
 var el = $("reel-" + i);
+if (txt === L.CHO_MARK) {
+// The zugo mark is a picture symbol, not text.
+el.innerHTML = '<img class="reel-mark" src="assets/zugo.jpg" alt="ずごマーク" />';
+el.classList.remove("small");
+return;
+}
 el.textContent = txt;
 el.classList.toggle("small", txt.length >= 4);
 }
@@ -952,6 +988,11 @@ $("slot-ticket").textContent = "券種：" + state.ticket;
 $("odds-line").innerHTML = "";
 $("btn-to-stage3").hidden = true;
 $("btn-spin-slot").disabled = false;
+chanceMode = false;
+specialMode = false;
+$("special-area").innerHTML = "";
+$("special-callout").hidden = true;
+$("special-overlay").hidden = true;
 [0, 1, 2].forEach(function (i) { setReelText(i, "?"); $("btn-stop-" + i).disabled = true;});
 }
 function spinSlot() {
@@ -967,6 +1008,8 @@ slotSpinning = true;
 stoppedCount = 0;
 state.choUpgradeDrawn = false; // one upgrade lottery per slot spin
 state.choFlipDrawn = false; // one flip lottery per poker
+state.choSpecialDone = false; // one 特別演出 per slot spin
+state.chance = null;
 $("btn-spin-slot").disabled = true;
 $("btn-to-stage3").hidden = true;
 $("odds-line").innerHTML = "";
@@ -983,6 +1026,7 @@ $("btn-stop-" + i).disabled = i!== 0; // only the left reel can stop first
 });
 }
 function stopReel(i) {
+if (chanceMode) { stopChanceReel(i); return; }
 if (upgradeMode) { stopUpgradeReel(i); return; }
 if (!slotSpinning || i!== stoppedCount) return;
 clearInterval(reelTimers[i]);
@@ -995,12 +1039,28 @@ $("btn-stop-" + i).disabled = true;
 stoppedCount++;
 if (stoppedCount < 3) {
 $("btn-stop-" + stoppedCount).disabled = false;
-} else {
+return;
+}
 slotSpinning = false;
+if (state.ticket === "兆WIN5" && state.reels.right === L.CHO_MARK) {
+// The zugo mark never assembles odds: the ずごイチチャンス
+// production decides where this run goes from here.
+$("odds-line").innerHTML = "右リールに<b>ずごマーク</b>が止まった…！？";
+setTimeout(startChoChance, 1000);
+return;
+}
+if (state.ticket === "兆WIN5" && !state.choSpecialDone &&
+state.reels.left === "2" && state.reels.mid === "5" && state.reels.right === "1") {
+// 251 on the main reels: the 特別演出 takes over and replaces
+// the 251x odds with the maximum.
+state.choSpecialDone = true;
+$("odds-line").innerHTML = "<b>251</b>が揃った…！？";
+setTimeout(startZugoIchi, 1000);
+return;
+}
 state.odds = L.buildOdds(state.ticket, state.reels.left, state.reels.mid, state.reels.right);
 $("odds-line").innerHTML = "オッズは <b>" + state.odds.text + "倍</b> に決定！";
 $("btn-to-stage3").hidden = false;
-}
 }
 
 /* ================= 3rd: poker ================= */
@@ -1610,6 +1670,142 @@ $("btn-to-stage3").hidden = false;
 }, 700);
 }
 
+/* ===== cho special productions: ずごイチ & ずごイチチャンス ===== */
+var chanceMode = false;
+var chanceStopped = 0;
+var specialMode = false;
+
+// Shared blackout + gold telop for both special productions.
+function showSpecialTelop(text, holdMs, done) {
+var ov = $("special-overlay"), tx = $("special-text");
+tx.textContent = text;
+tx.classList.remove("special-text"); void tx.offsetWidth; tx.classList.add("special-text");
+ov.hidden = false; // instant cut to black: the 暗転
+setTimeout(function () { ov.hidden = true; if (done) done(); }, holdMs);
+}
+
+// 特別演出「ずごイチ」: after the telop, all three reels re-spin
+// and a big zugo button appears with an 「押せ」 cut-in. Pressing
+// it stops the reels on the maximum odds, 92,525,252,525x.
+function startZugoIchi() {
+showSpecialTelop("ずごイチ\nそれはずごの必殺技\n三連複1点で仕留めること也", 2600, startZugoIchiRespin);
+}
+
+function startZugoIchiRespin() {
+show("screen-stage2");
+specialMode = true;
+$("btn-to-stage3").hidden = true;
+$("odds-line").innerHTML = "";
+var reels = L.reelsFor(state.ticket);
+var pools = [reels.left, reels.mid, reels.right];
+reelTimers.forEach(clearInterval); reelTimers = [];
+[0, 1, 2].forEach(function (i) {
+var el = $("reel-" + i);
+el.classList.remove("stopped");
+el.classList.add("spinning");
+reelTimers[i] = setInterval(function () {
+setReelText(i, pools[i][Math.floor(Math.random() * pools[i].length)]);
+}, 50);
+$("btn-stop-" + i).disabled = true;
+});
+var area = $("special-area");
+area.innerHTML = "";
+var btn = document.createElement("button");
+btn.type = "button";
+btn.className = "btn-push-zugo big";
+btn.id = "btn-big-zugo";
+btn.style.backgroundImage = "url('assets/zugo.jpg')";
+btn.setAttribute("aria-label", "押せ（デカずごボタン）");
+btn.innerHTML = '<span class="sparkle" style="top:16px; right:22px;">✦</span>' +
+'<span class="sparkle" style="top:44px; left:14px; animation-delay:.4s;">✦</span>' +
+'<span class="push-label">押せ！</span>';
+btn.addEventListener("click", finishZugoIchi);
+area.appendChild(btn);
+$("special-callout").hidden = false;
+}
+
+function finishZugoIchi() {
+if (!specialMode) return;
+specialMode = false;
+$("special-callout").hidden = true;
+$("special-area").innerHTML = "";
+// The reels stop on the maximum: 9 / 2525 / 252525.
+state.reels = { left: "9", mid: "2525", right: "252525" };
+var els = [];
+[0, 1, 2].forEach(function (i) {
+clearInterval(reelTimers[i]);
+var el = $("reel-" + i);
+el.classList.remove("spinning");
+el.classList.add("stopped");
+els.push(el);
+});
+setReelText(0, "9"); setReelText(1, "2525"); setReelText(2, "252525");
+els.forEach(function (el) { el.classList.add("upgrade-flash"); });
+setTimeout(function () { els.forEach(function (el) { el.classList.remove("upgrade-flash"); }); }, 720);
+state.odds = L.buildOdds(state.ticket, state.reels.left, state.reels.mid, state.reels.right);
+$("odds-line").innerHTML = "オッズは <b>" + state.odds.text + "倍</b> に決定！";
+$("btn-to-stage3").hidden = false;
+}
+
+// 特別演出その2「ずごイチチャンス」: special reels, half target
+// digit / half ✖ each, stopped with the usual stop buttons.
+// Lining up 2-5-1 hands over to the 特別演出; missing shows
+// 「残念…」 and ends the game on the spot as a miss.
+function startChoChance() {
+showSpecialTelop("ずごイチチャンス\n251を揃えよ！", 2400, startChanceReels);
+}
+
+function startChanceReels() {
+show("screen-stage2");
+chanceMode = true;
+chanceStopped = 0;
+var pools = L.choChanceReels();
+state.chance = {
+left: L.pickItem(pools.left),
+mid: L.pickItem(pools.mid),
+right: L.pickItem(pools.right)
+};
+$("btn-to-stage3").hidden = true;
+$("odds-line").innerHTML = "ずごイチチャンス！左 → 中 → 右の順に止めて<b>251</b>を揃えよ！";
+var arr = [pools.left, pools.mid, pools.right];
+reelTimers.forEach(clearInterval); reelTimers = [];
+[0, 1, 2].forEach(function (i) {
+var el = $("reel-" + i);
+el.classList.remove("stopped");
+el.classList.add("spinning");
+reelTimers[i] = setInterval(function () {
+setReelText(i, arr[i][Math.floor(Math.random() * arr[i].length)]);
+}, 50);
+$("btn-stop-" + i).disabled = i!== 0;
+});
+}
+
+function stopChanceReel(i) {
+if (!chanceMode || i!== chanceStopped) return;
+clearInterval(reelTimers[i]);
+var el = $("reel-" + i);
+el.classList.remove("spinning");
+el.classList.add("stopped");
+setReelText(i, [state.chance.left, state.chance.mid, state.chance.right][i]);
+$("btn-stop-" + i).disabled = true;
+chanceStopped++;
+if (chanceStopped < 3) {
+$("btn-stop-" + chanceStopped).disabled = false;
+return;
+}
+chanceMode = false;
+if (state.chance.left === "2" && state.chance.mid === "5" && state.chance.right === "1") {
+state.choSpecialDone = true;
+$("odds-line").innerHTML = "<b>251</b>が揃った…！！";
+setTimeout(startZugoIchi, 1100);
+return;
+}
+$("odds-line").innerHTML = "<b>残念…</b> 251は揃わなかった。";
+state.hit = false;
+state.odds = { value: 0, text: "0" };
+setTimeout(showResult, 2000);
+}
+
 function startFinalChallenge() {
 state.inFinal = true;
 state.fcUsed = true;
@@ -1658,6 +1854,8 @@ state.fcUsed = false;
 state.uraUsed = false;
 state.choUpgradeDrawn = false;
 state.choFlipDrawn = false;
+state.choSpecialDone = false;
+state.chance = null;
 $("stage1-tag").textContent = "1st STAGE";
 $("stage1-desc").textContent = "カジノルーレットで券種を1回抽選。WIN5は全体の13.45％。";
 buildWheel();
@@ -1689,6 +1887,8 @@ if (ev.target === $("rank-modal")) $("rank-modal").hidden = true;
 });
 })();
 </script>
+<div class="callout" id="special-callout" hidden>押せ</div>
+<div class="special-overlay" id="special-overlay" hidden><p class="special-text" id="special-text"></p></div>
 <div class="revival-overlay" id="revival-overlay" hidden><p class="revival-text" id="revival-text"></p></div>
 <div class="crash-overlay" id="crash-overlay" hidden><svg class="crash-cracks" id="crash-cracks" aria-hidden="true"></svg><p class="crash-text" id="crash-text"></p><div id="crash-shards"></div><div class="crash-flash" id="crash-flash"></div></div>
 </body>
