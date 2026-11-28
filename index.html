@@ -542,20 +542,21 @@ return { left: range(0, 9), mid: range(1, 9), right: range(0, 9).concat(["00", "
 case "WIN5":
 return { left: range(0, 9), mid: range(1, 9), right: ["25", "2525", "252525"]};
 case "兆WIN5":
-// Ura-only slot: mid "25" carries double weight; the right reel
-// adds "1" and the zugo mark next to the usual numbers.
+// Ura-only slot (確率調整「案2」): the mid reel runs 10 pockets
+// ("25" x7, "2525" x1, "5" x2) and the right reel 12 pockets
+// ("25" x2, "2525" x6, "252525" x1, "1" x2, the zugo mark x1).
 // Odds are concatenated like WIN5: 9/2525/252525 -> 92,525,252,525.
-return { left: range(0, 9), mid: ["25", "25", "2525", "5"], right: ["25", "2525", "252525", "2525", "1", CHO_MARK]};
+return { left: range(0, 9), mid: ["25", "25", "25", "25", "25", "25", "25", "2525", "5", "5"], right: ["25", "25", "2525", "2525", "2525", "2525", "2525", "2525", "252525", "1", "1", CHO_MARK]};
 default:
 return null;
 }
 }
 
-// ずごイチチャンス special reels: every reel is half its target
-// digit, half ✖. Lining up 2-5-1 (1/2 x 1/2 x 1/2 = 1/8) hands the
-// run over to the 特別演出; missing ends the game as a miss.
+// ずごイチチャンス special reels (確率調整「案2」): every reel is
+// 2 target digits and 3 ✖. Lining up 2-5-1 ((2/5)^3 = 6.4%) hands
+// the run over to the 特別演出; missing ends the game as a miss.
 function choChanceReels() {
-return { left: ["2", "2", "✖", "✖"], mid: ["5", "5", "✖", "✖"], right: ["1", "1", "✖", "✖"]};
+return { left: ["2", "2", "✖", "✖", "✖"], mid: ["5", "5", "✖", "✖", "✖"], right: ["1", "1", "✖", "✖", "✖"]};
 }
 
 function withCommas(n) {
@@ -1597,7 +1598,9 @@ show("screen-stage1");
 // Only on the 兆WIN5 slot: if the right reel stops on "25", pressing
 // the stage-3 button draws once (35%) for another crash freeze. The
 // mid and right reels then re-spin and stop on ず / ご, flash, and
-// turn into 2525 / 252525, upgrading the odds before the poker.
+// turn into 2525 / 2525 (確率調整「案2」: the right reel no longer
+// turns into 252525, so an upgrade tops out at 億止まり), upgrading
+// the odds before the poker.
 var upgradeMode = false;
 var upgradeStopped = 0; // upgrade reels stopped so far (mid, then right)
 
@@ -1650,15 +1653,15 @@ finishChoUpgrade();
 }
 
 function finishChoUpgrade() {
-// Flash at peak brightness, then ず/ご turn into 2525 / 252525 and
+// Flash at peak brightness, then ず/ご turn into 2525 / 2525 and
 // the odds are re-assembled from the upgraded reels.
 var els = [$("reel-1"), $("reel-2")];
 els.forEach(function (el) { el.classList.add("upgrade-flash"); });
 setTimeout(function () {
 state.reels.mid = "2525";
-state.reels.right = "252525";
+state.reels.right = "2525";
 setReelText(1, "2525");
-setReelText(2, "252525");
+setReelText(2, "2525");
 state.odds = L.buildOdds(state.ticket, state.reels.left, state.reels.mid, state.reels.right);
 $("odds-line").innerHTML = "オッズは <b>" + state.odds.text + "倍</b> に決定！";
 }, 320);
@@ -1747,8 +1750,8 @@ $("odds-line").innerHTML = "オッズは <b>" + state.odds.text + "倍</b> に�
 $("btn-to-stage3").hidden = false;
 }
 
-// 特別演出その2「ずごイチチャンス」: special reels, half target
-// digit / half ✖ each, stopped with the usual stop buttons.
+// 特別演出その2「ずごイチチャンス」: special reels, 2 target
+// digits / 3 ✖ each, stopped with the usual stop buttons.
 // Lining up 2-5-1 hands over to the 特別演出; missing shows
 // 「残念…」 and ends the game on the spot as a miss.
 function startChoChance() {
